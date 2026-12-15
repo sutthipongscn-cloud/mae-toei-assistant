@@ -1,0 +1,14 @@
+{
+  "name": "mae-toei-assistant",
+  "version": "1.0.0",
+  "description": "LINE AI assistant for Mae Toei (K.1/1 mom) - learns, researches, suggests, watches the school Facebook page",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test/flow.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.40.0",
+    "@line/bot-sdk": "^9.5.0",
+    "express": "^4.21.0",
+    "pg": "^8.13.0"
+  }
+}

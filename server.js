@@ -1,0 +1,216 @@
+const express = require('express');
+const line = require('@line/bot-sdk');
+const db = require('./lib/db');
+const users = require('./lib/users');
+const onb = require('./lib/onboarding');
+const ai = require('./lib/ai');
+const page = require('./lib/pagewatch');
+
+const DRY = process.env.DRY_RUN === '1';
+const config = { channelAccessToken: process.env.LINE_CHANNEL_ACCESS_TOKEN || 'x', channelSecret: process.env.LINE_CHANNEL_SECRET || 'x' };
+const client = new line.messagingApi.MessagingApiClient({ channelAccessToken: config.channelAccessToken });
+const blob = new line.messagingApi.MessagingApiBlobClient({ channelAccessToken: config.channelAccessToken });
+
+const app = express();
+app.get('/', (_, res) => res.send('ผู้ช่วยแม่เตย is running 🌼'));
+app.get('/healthz', (_, res) => res.send('ok'));
+
+// ---------- helpers ----------
+function chunk(text, n = 4500) {
+  const out = []; let rest = text;
+  while (rest.length > n) {
+    let cut = rest.lastIndexOf('\n', n); if (cut < n * 0.5) cut = n;
+    out.push(rest.slice(0, cut)); rest = rest.slice(cut).trimStart();
+  }
+  if (rest) out.push(rest);
+  return out.slice(0, 5);
+}
+const toMsgs = (s) => chunk(s).map((t) => ({ type: 'text', text: t }));
+const MAIN_QR = { items: [
+  { type: 'action', action: { type: 'message', label: 'เรียนรู้ 🎀', text: 'เรียนรู้' } },
+  { type: 'action', action: { type: 'message', label: 'ข้อมูลที่จำไว้', text: 'ข้อมูลที่จำไว้' } },
+  { type: 'action', action: { type: 'message', label: 'ช่วยอะไรได้บ้าง', text: 'ช่วย' } },
+] };
+function withMainQR(msgs) { const m = msgs.slice(); const last = m[m.length - 1]; if (last && !last.quickReply) m[m.length - 1] = { ...last, quickReply: MAIN_QR }; return m; }
+
+async function send(userId, replyToken, msgs) {
+  msgs = msgs.slice(0, 5);
+  if (DRY) { console.log('[DRY send]', JSON.stringify(msgs, null, 1)); return; }
+  if (replyToken) {
+    try { await client.replyMessage({ replyToken, messages: msgs }); return; } catch (e) { console.warn('[reply failed -> push]', e.message); }
+  }
+  await client.pushMessage({ to: userId, messages: msgs });
+}
+async function displayName(userId) {
+  if (DRY) return 'แม่เตย';
+  try { return (await client.getProfile(userId)).displayName; } catch { return ''; }
+}
+
+const WELCOME = (name) => [
+  {
+    type: 'text',
+    text: `สวัสดีค่ะ${name ? ' คุณ' + name : ''} 🌼✨\nหนูเป็นผู้ช่วย AI ส่วนตัวของคุณแม่ห้อง K.1/1 ค่ะ ดีใจที่ได้รู้จักนะคะ 🥰`,
+  },
+  {
+    type: 'text',
+    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็กวันละ 3 รอบ (8:00 / 13:00 / 17:00) มีโพสต์ใหม่หนูบอกทันที\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nเริ่มด้วยการให้หนูรู้จักครอบครัวหน่อยไหมคะ? แค่กดเลือกคำตอบ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
+    quickReply: { items: [
+      { type: 'action', action: { type: 'message', label: 'เรียนรู้เลย 🎀', text: 'เรียนรู้' } },
+      { type: 'action', action: { type: 'message', label: 'ไว้ก่อนนะ', text: 'ช่วย' } },
+    ] },
+  },
+];
+const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลเพิ่ม (ข้ามได้)\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
+
+// ---------- event handling ----------
+async function handleEvent(ev) {
+  const userId = ev.source && ev.source.userId;
+  if (!userId) return;
+  let u = await users.load(userId);
+
+  if (ev.type === 'follow') {
+    u.name = await displayName(userId);
+    await users.save(u);
+    return send(userId, ev.replyToken, WELCOME(u.name));
+  }
+
+  if (ev.type === 'postback' && ev.postback.data.startsWith('onb|')) {
+    const msgs = onb.handlePostback(u, ev.postback.data);
+    await users.save(u);
+    return send(userId, ev.replyToken, msgs);
+  }
+
+  if (ev.type !== 'message') return;
+  const m = ev.message;
+
+  // รูปภาพ (เช่น ประกาศที่แคปมา)
+  if (m.type === 'image') {
+    if (!DRY) { try { await client.showLoadingAnimation({ chatId: userId, loadingSeconds: 60 }); } catch {} }
+    try {
+      const stream = await blob.getMessageContent(m.id);
+      const chunks = []; for await (const c of stream) chunks.push(c);
+      const buf = Buffer.concat(chunks);
+      if (buf.length > 4_500_000) return send(userId, ev.replyToken, [{ type: 'text', text: 'รูปใหญ่ไปนิดนึงค่ะ ลองส่งใหม่แบบย่อรูป หรือพิมพ์ข้อความสรุปมาก็ได้นะคะ 🙏' }]);
+      const type = buf[0] === 0x89 ? 'image/png' : 'image/jpeg';
+      const reply = await ai.chat(u, [
+        { type: 'image', source: { type: 'base64', media_type: type, data: buf.toString('base64') } },
+        { type: 'text', text: 'คุณแม่ส่งรูปนี้มา ช่วยอ่านเนื้อหา สรุป จดไว้ และแนะนำว่าควรทำอะไรต่อ' },
+      ], '[คุณแม่ส่งรูปภาพ]');
+      await users.save(u);
+      return send(userId, ev.replyToken, withMainQR(toMsgs(reply)));
+    } catch (e) {
+      console.error('[image]', e);
+      return send(userId, ev.replyToken, [{ type: 'text', text: 'หนูอ่านรูปไม่สำเร็จค่ะ ลองส่งใหม่หรือพิมพ์ข้อความมาแทนนะคะ 🙏' }]);
+    }
+  }
+  if (m.type !== 'text') {
+    return send(userId, ev.replyToken, [{ type: 'text', text: 'ตอนนี้หนูอ่านได้เฉพาะข้อความกับรูปภาพนะคะ 🌷' }]);
+  }
+
+  const text = m.text.trim();
+
+  // กำลังรอคำตอบแบบพิมพ์เอง
+  if (u.onb && u.onb.awaitingText && !['เรียนรู้', 'ช่วย'].includes(text)) {
+    const msgs = onb.handleFreeText(u, text);
+    await users.save(u);
+    return send(userId, ev.replyToken, msgs);
+  }
+
+  if (text === 'เรียนรู้') {
+    const msgs = Object.keys(u.profile).length || u.onb ? [onb.resume(u)] : [onb.startMessage(u)];
+    await users.save(u);
+    return send(userId, ev.replyToken, msgs);
+  }
+  if (text === 'ช่วย' || text === 'help') return send(userId, ev.replyToken, withMainQR([{ type: 'text', text: HELP }]));
+  if (text === 'ข้อมูลที่จำไว้') {
+    const rows = onb.summary(u);
+    const notes = u.notes.slice(-8).map((n) => `• [${n.t.slice(5, 10)}] ${n.text}`);
+    const facts = u.facts.slice(-8).map((f) => `• ${f.text}`);
+    const out = [
+      rows.length ? '🧠 สิ่งที่หนูรู้จักคุณแม่\n' + rows.join('\n') : 'ยังไม่ได้เรียนรู้เลยค่ะ พิมพ์ "เรียนรู้" ได้เลยนะคะ',
+      facts.length ? '\n📝 ที่หนูจำเพิ่ม\n' + facts.join('\n') : '',
+      notes.length ? '\n📌 อัพเดตล่าสุด\n' + notes.join('\n') : '',
+      `\n🔔 แจ้งเตือนเพจ: ${{ all: 'ทุกโพสต์', important: 'เฉพาะเรื่องสำคัญ', off: 'ปิด' }[u.alerts]}`,
+    ].join('\n');
+    return send(userId, ev.replyToken, withMainQR(toMsgs(out)));
+  }
+  if (text === 'ปิดแจ้งเตือน' || text === 'เปิดแจ้งเตือน') {
+    u.alerts = text === 'ปิดแจ้งเตือน' ? 'off' : 'all'; await users.save(u);
+    return send(userId, ev.replyToken, [{ type: 'text', text: u.alerts === 'off' ? 'ปิดแจ้งเตือนเพจให้แล้วค่ะ 🔕' : 'เปิดแจ้งเตือนเพจให้แล้วค่ะ 🔔' }]);
+  }
+  if (text === 'ลืมทั้งหมด') {
+    const fresh = { ...u, profile: {}, facts: [], notes: [], history: [], onb: null };
+    await users.save(fresh);
+    return send(userId, ev.replyToken, [{ type: 'text', text: 'ล้างความจำเรียบร้อยค่ะ 🧹 เริ่มรู้จักกันใหม่ได้เลยนะคะ พิมพ์ "เรียนรู้" ค่ะ' }]);
+  }
+  if (text === 'ตรวจเพจ') {
+    const r = await runPageCheck({ notify: false });
+    const s = await page.info();
+    let msg;
+    if (r.status === 'blocked') msg = `ตอนนี้หนูเปิดอ่านเพจไม่ได้ค่ะ 😢 (Facebook มักบล็อกการอ่านอัตโนมัติ)\nเช็กไม่สำเร็จติดกัน ${r.failures} ครั้ง${s && s.lastOk ? '\nอ่านสำเร็จล่าสุด: ' + s.lastOk.slice(0, 16).replace('T', ' ') + ' UTC' : ''}\n\nวิธีช่วยกัน: กด "ติดตามเพจ > รับการแจ้งเตือนทั้งหมด" ใน Facebook แล้วแคปโพสต์ส่งมาให้หนูสรุปได้เลยนะคะ`;
+    else if (r.status === 'baseline') msg = `อ่านเพจสำเร็จแล้วค่ะ ✅ หนูจำโพสต์ปัจจุบันไว้เป็นจุดเริ่มต้น (${r.count} ข้อความ) ต่อไปมีอะไรใหม่หนูจะบอกนะคะ`;
+    else if (r.status === 'same') msg = 'อ่านเพจแล้ว ยังไม่มีโพสต์ใหม่ค่ะ ✅';
+    else msg = 'พบข้อความใหม่ในเพจค่ะ! หนูกำลังสรุป เดี๋ยวส่งให้ในรอบแจ้งเตือนนะคะ 📣';
+    if (r.status === 'changed') await runPageCheck({ notify: true, reuse: r });
+    return send(userId, ev.replyToken, withMainQR([{ type: 'text', text: msg }]));
+  }
+
+  // ข้อความทั่วไป -> AI
+  if (!DRY) { try { await client.showLoadingAnimation({ chatId: userId, loadingSeconds: 60 }); } catch {} }
+  try {
+    const reply = await ai.chat(u, text);
+    await users.save(u);
+    return send(userId, ev.replyToken, withMainQR(toMsgs(reply)));
+  } catch (e) {
+    console.error('[ai]', e);
+    return send(userId, ev.replyToken, [{ type: 'text', text: 'ขอโทษค่ะ ตอนนี้หนูสะดุดนิดหน่อย ลองส่งอีกครั้งในอีกสักครู่นะคะ 🙏' }]);
+  }
+}
+
+// ---------- page watcher ----------
+async function runPageCheck({ notify = true, reuse = null } = {}) {
+  const r = reuse || (await page.check());
+  const admin = process.env.ADMIN_USER_ID;
+  if (r.status === 'blocked') {
+    // แจ้งผู้ดูแลเมื่อพลาดติดกัน 3 ครั้ง (และซ้ำทุก 6 ครั้ง)
+    if (notify && admin && (r.failures === 3 || r.failures % 6 === 0) && !DRY) {
+      await client.pushMessage({ to: admin, messages: [{ type: 'text', text: `⚠️ ผู้ช่วยแม่เตย: เช็กเพจ Oneness ไม่สำเร็จติดกัน ${r.failures} ครั้ง\n${String(r.error).slice(0, 600)}\nแนะนำให้ให้แม่เตยแคปโพสต์ส่งเข้าแชทแทนชั่วคราว` }] }).catch(() => {});
+    }
+    return r;
+  }
+  if (r.status === 'changed' && notify) {
+    const all = (await users.all()).filter((x) => x.alerts !== 'off');
+    for (const x of all) {
+      try {
+        const s = await ai.summarizePagePosts(x, r.newLines);
+        if (!s) continue;
+        if (x.alerts === 'important' && !s.important) continue;
+        x.notes.push({ t: new Date().toISOString(), text: 'โพสต์เพจ Oneness: ' + s.text.slice(0, 600) });
+        await users.save(x);
+        const msgs = [{ type: 'text', text: `📣 เพจ Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${page.PAGE_URL}\nอยากให้หนูช่วยหาไอเดียหรือวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
+        if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
+      } catch (e) { console.error('[notify]', x.id, e.message); }
+    }
+  }
+  return r;
+}
+
+app.all('/cron/check-page', async (req, res) => {
+  if (!process.env.CRON_SECRET || req.query.key !== process.env.CRON_SECRET) return res.status(403).json({ ok: false });
+  try { const r = await runPageCheck({ notify: true }); res.json({ ok: true, status: r.status, failures: r.failures || 0, new: (r.newLines || []).length }); }
+  catch (e) { console.error('[cron]', e); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.post('/webhook', line.middleware(config), (req, res) => {
+  res.status(200).end(); // ตอบ LINE ทันที แล้วค่อยประมวลผล
+  for (const ev of req.body.events || []) handleEvent(ev).catch((e) => console.error('[event]', e));
+});
+app.use((err, req, res, next) => { if (err instanceof line.SignatureValidationFailed) return res.status(401).end(); console.error(err); res.status(500).end(); });
+
+module.exports = { handleEvent, app, runPageCheck };
+if (require.main === module) {
+  db.init().then(() => {
+    const port = process.env.PORT || 3000;
+    app.listen(port, () => console.log('listening on', port));
+  });
+}
