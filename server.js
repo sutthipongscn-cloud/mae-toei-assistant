@@ -67,6 +67,30 @@ const HELP = 'ช่วยได้หลายอย่างเลยค่ะ
 async function handleEvent(ev) {
   const userId = ev.source && ev.source.userId;
   if (!userId) return;
+  // ในกลุ่ม/ห้อง: ตอบเฉพาะเมื่อแท็กบอทหรือเรียกว่า "น้ององุ่น" เท่านั้น (ไม่รับคำสั่ง ไม่ตอบรูป)
+  const st = ev.source.type;
+  if (st === 'group' || st === 'room') {
+    if (ev.type !== 'message' || !ev.message || ev.message.type !== 'text') return;
+    const t0 = ev.message.text || '';
+    const ment = ((ev.message.mention && ev.message.mention.mentionees) || []).some((x) => x.isSelf);
+    const named = /น้ององุ่น|องุ่น/.test(t0);
+    if (!ment && !named) return;
+    let q = t0;
+    const mm = ((ev.message.mention && ev.message.mention.mentionees) || []).filter((x) => x.isSelf).sort((a, b) => b.index - a.index);
+    for (const x of mm) q = q.slice(0, x.index) + q.slice(x.index + x.length);
+    q = q.replace(/น้ององุ่น|องุ่น/g, '').trim();
+    if (!q) q = 'สวัสดี';
+    const gu = await users.load(userId);
+    if (!gu.name) gu.name = await displayName(userId);
+    try {
+      const reply = await ai.chat(gu, q + '\n\n(หมายเหตุสำหรับน้ององุ่น: ข้อความนี้มาจากแชทกลุ่ม มีคนอื่นอ่านอยู่ด้วย ห้ามพูดข้อมูลส่วนตัวละเอียดอ่อนของคุณแม่คนนี้ในกลุ่ม ตอบกระชับ)');
+      await users.save(gu);
+      return send(userId, ev.replyToken, toMsgs(reply));
+    } catch (e) {
+      console.error('[ai group]', e);
+      return;
+    }
+  }
   let u = await users.load(userId);
 
   if (ev.type === 'follow') {
