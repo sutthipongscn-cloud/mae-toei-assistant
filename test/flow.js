@@ -22,6 +22,14 @@ const onb = require('../lib/onboarding');
   assert.equal(u.onb, null);
   await pb('onb|alerts|1'); // กลับมาตอบแจ้งเตือน = เฉพาะเรื่องสำคัญ
   u = await users.load(U); assert.equal(u.alerts, 'important');
+  // โหมดคู่มือ
+  await msg('คู่มือ');
+  await pb('onb|hb_time|other'); await msg('เข้า 8:30 เลิก 15:00');
+  await pb('onb|hb_uniform|skip');
+  for (const q of onb.HANDBOOK.slice(2)) await pb(`onb|${q.id}|skip`);
+  u = await users.load(U);
+  assert.equal(u.handbook.hb_time, 'เข้า 8:30 เลิก 15:00'); assert.ok(!u.handbook.hb_uniform); assert.equal(u.onb, null);
+  await msg('ดูคู่มือ');
   await msg('ข้อมูลที่จำไว้'); await msg('วันศุกร์แต่งชุดไทย');
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

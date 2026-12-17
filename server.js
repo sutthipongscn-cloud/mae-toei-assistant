@@ -28,6 +28,7 @@ function chunk(text, n = 4500) {
 const toMsgs = (s) => chunk(s).map((t) => ({ type: 'text', text: t }));
 const MAIN_QR = { items: [
   { type: 'action', action: { type: 'message', label: 'เรียนรู้ 🎀', text: 'เรียนรู้' } },
+  { type: 'action', action: { type: 'message', label: 'คู่มือห้อง 📖', text: 'คู่มือ' } },
   { type: 'action', action: { type: 'message', label: 'ข้อมูลที่จำไว้', text: 'ข้อมูลที่จำไว้' } },
   { type: 'action', action: { type: 'message', label: 'ช่วยอะไรได้บ้าง', text: 'ช่วย' } },
 ] };
@@ -53,14 +54,14 @@ const WELCOME = (name) => [
   },
   {
     type: 'text',
-    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็กวันละ 3 รอบ (8:00 / 13:00 / 17:00) มีโพสต์ใหม่หนูบอกทันที\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nเริ่มด้วยการให้หนูรู้จักครอบครัวหน่อยไหมคะ? แค่กดเลือกคำตอบ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
+    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็กวันละ 3 รอบ (8:00 / 13:00 / 17:00) มีโพสต์ใหม่หนูบอกทันที\n📖 จดคู่มือห้อง: คุณแม่เล่าเรื่องโรงเรียนให้หนูฟัง (เวลา ชุด ค่าใช้จ่าย ฯลฯ) หนูจะจดไว้ตอบให้ตลอด\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nเริ่มด้วยการให้หนูรู้จักครอบครัวหน่อยไหมคะ? แค่กดเลือกคำตอบ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
     quickReply: { items: [
       { type: 'action', action: { type: 'message', label: 'เรียนรู้เลย 🎀', text: 'เรียนรู้' } },
       { type: 'action', action: { type: 'message', label: 'ไว้ก่อนนะ', text: 'ช่วย' } },
     ] },
   },
 ];
-const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลเพิ่ม (ข้ามได้)\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
+const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลของคุณแม่/ครอบครัว (ข้ามได้)\n• คู่มือ = ช่วยกันจดคู่มือห้อง (เวลา ชุด ค่าใช้จ่าย ฯลฯ)\n• ดูคู่มือ = ดูคู่มือที่จดไว้\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
 
 // ---------- event handling ----------
 async function handleEvent(ev) {
@@ -110,7 +111,7 @@ async function handleEvent(ev) {
   const text = m.text.trim();
 
   // กำลังรอคำตอบแบบพิมพ์เอง
-  if (u.onb && u.onb.awaitingText && !['เรียนรู้', 'ช่วย'].includes(text)) {
+  if (u.onb && u.onb.awaitingText && !['เรียนรู้', 'คู่มือ', 'ช่วย'].includes(text)) {
     const msgs = onb.handleFreeText(u, text);
     await users.save(u);
     return send(userId, ev.replyToken, msgs);
@@ -120,6 +121,17 @@ async function handleEvent(ev) {
     const msgs = Object.keys(u.profile).length || u.onb ? [onb.resume(u)] : [onb.startMessage(u)];
     await users.save(u);
     return send(userId, ev.replyToken, msgs);
+  }
+  if (text === 'คู่มือ') {
+    const has = u.handbook && Object.keys(u.handbook).length;
+    const msgs = has || (u.onb && u.onb.set === 'handbook') ? [onb.resume(u, 'handbook')] : [onb.startMessage(u, 'handbook')];
+    await users.save(u);
+    return send(userId, ev.replyToken, msgs);
+  }
+  if (text === 'ดูคู่มือ') {
+    const rows = onb.handbookSummary(u);
+    const out = rows.length ? '📖 คู่มือห้อง K.1/1 ที่หนูจดไว้\n\n' + rows.join('\n\n') : 'ยังไม่มีคู่มือเลยค่ะ พิมพ์ "คู่มือ" แล้วช่วยกันเติมได้เลยนะคะ 📖';
+    return send(userId, ev.replyToken, withMainQR(toMsgs(out)));
   }
   if (text === 'ช่วย' || text === 'help') return send(userId, ev.replyToken, withMainQR([{ type: 'text', text: HELP }]));
   if (text === 'ข้อมูลที่จำไว้') {
@@ -139,7 +151,7 @@ async function handleEvent(ev) {
     return send(userId, ev.replyToken, [{ type: 'text', text: u.alerts === 'off' ? 'ปิดแจ้งเตือนเพจให้แล้วค่ะ 🔕' : 'เปิดแจ้งเตือนเพจให้แล้วค่ะ 🔔' }]);
   }
   if (text === 'ลืมทั้งหมด') {
-    const fresh = { ...u, profile: {}, facts: [], notes: [], history: [], onb: null };
+    const fresh = { ...u, profile: {}, handbook: {}, facts: [], notes: [], history: [], onb: null };
     await users.save(fresh);
     return send(userId, ev.replyToken, [{ type: 'text', text: 'ล้างความจำเรียบร้อยค่ะ 🧹 เริ่มรู้จักกันใหม่ได้เลยนะคะ พิมพ์ "เรียนรู้" ค่ะ' }]);
   }
