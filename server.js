@@ -221,8 +221,7 @@ app.use((err, req, res, next) => { if (err instanceof line.SignatureValidationFa
 
 module.exports = { handleEvent, app, runPageCheck };
 if (require.main === module) {
-  db.init().then(() => {
-    const port = process.env.PORT || 3000;
-    app.listen(port, () => console.log('listening on', port));
-  });
+  const port = process.env.PORT || 3000;
+  app.listen(port, () => console.log('listening on', port));
+  db.init().catch((e) => console.error('[db] init failed', e.message));
 }
