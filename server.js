@@ -237,13 +237,73 @@ app.all('/cron/check-page', async (req, res) => {
   catch (e) { console.error('[cron]', e); res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ---------- รับโพสต์จากภายนอก (Claude อ่านผ่าน Chrome แล้วส่งมา) ----------
+// POST /ingest/posts  header: x-ingest-key: <INGEST_SECRET หรือ CRON_SECRET>
+// body: { posts: [{ source: 'facebook'|'instagram', url, date, text }], baseline?: bool, notify?: bool }
+const crypto = require('crypto');
+const SOURCE_URL = {
+  facebook: process.env.PAGE_URL || 'https://www.facebook.com/onenessschool',
+  instagram: process.env.IG_URL || 'https://www.instagram.com/oneness_nonthaburi/',
+};
+const normText = (t) => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 400);
+const postHash = (p) => crypto.createHash('sha1').update(normText(p.text)).digest('hex').slice(0, 16);
+
+async function ingestPosts({ posts = [], baseline = false, notify = true } = {}) {
+  const clean = posts
+    .filter((p) => p && typeof p.text === 'string' && normText(p.text).length >= 15)
+    .slice(0, 40)
+    .map((p) => ({ source: p.source === 'instagram' ? 'instagram' : 'facebook', url: String(p.url || '').slice(0, 500), date: String(p.date || '').slice(0, 60), text: p.text.slice(0, 3000), h: postHash(p) }));
+  const state = (await db.get('ingest:seen')) || { seen: {} };
+  const firstRun = Object.keys(state.seen).length === 0;
+  const fresh = clean.filter((p) => !state.seen[p.h]);
+  const now = new Date().toISOString();
+  for (const p of fresh) state.seen[p.h] = now;
+  // เก็บล่าสุด 500 รายการ
+  const ent = Object.entries(state.seen).sort((a, b) => (a[1] < b[1] ? 1 : -1)).slice(0, 500);
+  state.seen = Object.fromEntries(ent);
+  state.lastRun = now;
+  await db.set('ingest:seen', state);
+  const result = { ok: true, received: clean.length, new: fresh.length, baseline: false, notified: 0 };
+  if (!fresh.length) return result;
+  if (baseline || firstRun) { result.baseline = true; return result; } // รอบแรก: จำไว้เฉยๆ ไม่แจ้ง
+  if (!notify) return result;
+
+  const lines = fresh.map((p) => `[${p.source === 'instagram' ? 'Instagram' : 'Facebook'}]${p.date ? ' ' + p.date : ''}${p.url ? ' ' + p.url : ''}\n${p.text}`);
+  const links = [...new Set(fresh.map((p) => p.url || SOURCE_URL[p.source]))].slice(0, 3);
+  const all = (await users.all()).filter((x) => x.alerts !== 'off');
+  for (const x of all) {
+    try {
+      const s = await ai.summarizePagePosts(x, lines);
+      if (!s) continue;
+      if (x.alerts === 'important' && !s.important) continue;
+      x.notes.push({ t: now, text: 'โพสต์โรงเรียน Oneness: ' + s.text.slice(0, 600) });
+      if (x.notes.length > 100) x.notes = x.notes.slice(-100);
+      await users.save(x);
+      const msgs = [{ type: 'text', text: `📣 โรงเรียน Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${links.join('\n🔗 ')}\nอยากให้หนูช่วยวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
+      if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
+      result.notified++;
+    } catch (e) { console.error('[ingest notify]', x.id, e.message); }
+  }
+  return result;
+}
+
+app.post('/ingest/posts', express.json({ limit: '300kb' }), async (req, res) => {
+  const secret = process.env.INGEST_SECRET || process.env.CRON_SECRET;
+  const given = req.get('x-ingest-key') || req.query.key;
+  if (!secret || given !== secret) return res.status(403).json({ ok: false });
+  try {
+    const b = req.body || {};
+    res.json(await ingestPosts({ posts: Array.isArray(b.posts) ? b.posts : [], baseline: !!b.baseline, notify: b.notify !== false }));
+  } catch (e) { console.error('[ingest]', e); res.status(500).json({ ok: false, error: e.message }); }
+});
+
 app.post('/webhook', line.middleware(config), (req, res) => {
   res.status(200).end(); // ตอบ LINE ทันที แล้วค่อยประมวลผล
   for (const ev of req.body.events || []) handleEvent(ev).catch((e) => console.error('[event]', e));
 });
 app.use((err, req, res, next) => { if (err instanceof line.SignatureValidationFailed) return res.status(401).end(); console.error(err); res.status(500).end(); });
 
-module.exports = { handleEvent, app, runPageCheck };
+module.exports = { handleEvent, app, runPageCheck, ingestPosts };
 if (require.main === module) {
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log('listening on', port));

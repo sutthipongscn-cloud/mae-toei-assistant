@@ -3,8 +3,13 @@
   "version": "1.0.0",
   "description": "LINE AI assistant for Mae Toei (K.1/1 mom) - learns, researches, suggests, watches the school Facebook page",
   "main": "server.js",
-  "scripts": { "start": "node server.js", "test": "node test/flow.js" },
-  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/flow.js && node test/ingest.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.40.0",
     "@line/bot-sdk": "^9.5.0",

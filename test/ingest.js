@@ -1,0 +1,29 @@
+// ทดสอบ /ingest/posts แบบ dry-run (ไม่เรียก AI จริง ไม่ส่ง LINE จริง)
+process.env.DRY_RUN = '1';
+process.env.CRON_SECRET = 'testkey';
+delete process.env.DATABASE_URL;
+const fs = require('fs'); const path = require('path');
+try { fs.unlinkSync(path.join(__dirname, '..', 'data.json')); } catch {}
+const ai = require('../lib/ai');
+let calls = 0;
+ai.summarizePagePosts = async (u, lines) => { calls++; return { important: true, text: 'สรุป: ' + lines.length + ' โพสต์' }; };
+const db = require('../lib/db');
+const users = require('../lib/users');
+const { app } = require('../server');
+const assert = require('assert');
+(async () => {
+  await db.init();
+  const u = await users.load('Utest'); await users.save(u);
+  const srv = app.listen(0); const port = srv.address().port;
+  const post = (body, key = 'testkey') => fetch(`http://127.0.0.1:${port}/ingest/posts`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-ingest-key': key }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, j: await r.json() }));
+  const A = { source: 'facebook', url: 'https://fb/1', text: 'ประกาศ Winter Fair วันที่ 20 ธันวาคม เชิญผู้ปกครองทุกท่าน' };
+  const B = { source: 'instagram', url: 'https://ig/2', text: 'โรงเรียนหยุดวันขึ้นปีใหม่ 31 ธ.ค. - 2 ม.ค. ค่ะ' };
+  let r = await post({ posts: [A] }, 'wrong'); assert.equal(r.status, 403);
+  r = await post({ posts: [A] }); assert.equal(r.j.baseline, true); assert.equal(r.j.notified, 0);
+  r = await post({ posts: [A] }); assert.equal(r.j.new, 0);
+  r = await post({ posts: [A, B, { source: 'facebook', text: 'สั้น' }] }); assert.equal(r.j.new, 1); assert.equal(r.j.notified, 1); assert.equal(calls, 1);
+  r = await post({ posts: [{ ...B, url: 'https://ig/other', text: B.text + '  ' }] }); assert.equal(r.j.new, 0);
+  const u2 = await users.load('Utest'); assert.ok(u2.notes.some((n) => n.text.includes('โพสต์โรงเรียน')));
+  srv.close(); console.log('INGEST OK');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
