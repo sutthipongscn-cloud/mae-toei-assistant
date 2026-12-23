@@ -287,6 +287,21 @@ async function ingestPosts({ posts = [], baseline = false, notify = true } = {})
   return result;
 }
 
+// หน้าเล็กๆ ให้ Chrome ส่งโพสต์ผ่าน URL hash: /ingest#<base64url(JSON {key, posts, baseline})>
+// (หน้าเพจ Facebook/IG บล็อกการ fetch ข้ามโดเมน จึงพาแท็บมาที่หน้านี้แทน hash ไม่ถูกส่งไปที่เซิร์ฟเวอร์)
+app.get('/ingest', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.type('html').send(`<!doctype html><meta charset="utf-8"><title>ingest: waiting</title><pre id="o">...</pre><script>
+(async()=>{const o=document.getElementById('o');try{
+let h=location.hash.slice(1); history.replaceState(null,'',location.pathname);
+h=h.replace(/-/g,'+').replace(/_/g,'/'); while(h.length%4)h+='=';
+const d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(h),c=>c.charCodeAt(0))));
+const r=await fetch('/ingest/posts',{method:'POST',headers:{'content-type':'application/json','x-ingest-key':d.key},body:JSON.stringify({posts:d.posts,baseline:!!d.baseline})});
+const j=await r.json(); o.textContent=JSON.stringify(j); document.title='ingest: '+(j.ok?'ok new='+j.new+' notified='+j.notified+(j.baseline?' baseline':''):'error '+r.status);
+}catch(e){o.textContent='error '+e.message;document.title='ingest: error '+e.message}})();
+</script>`);
+});
+
 app.post('/ingest/posts', express.json({ limit: '300kb' }), async (req, res) => {
   const secret = process.env.INGEST_SECRET || process.env.CRON_SECRET;
   const given = req.get('x-ingest-key') || req.query.key;
