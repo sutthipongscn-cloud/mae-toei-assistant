@@ -66,10 +66,17 @@ async function welcome(u, replyToken) {
   u.name = u.name || (await displayName(u.id));
   u.welcomed = true;
   const first = [].concat(onb.startMessage(u, 'profile'));
-  await users.save(u);
+  await saveOnb(u);
   return send(u.id, replyToken, [...WELCOME(u.name), ...first]);
 }
 const seenEvents = new Set(); // กัน LINE ส่ง event เดิมซ้ำ (webhook redelivery)
+const COMMANDS = ['เรียนรู้', 'คู่มือ', 'ดูคู่มือ', 'ช่วย', 'help', 'ข้อมูลที่จำไว้', 'ตรวจเพจ', 'เปิดแจ้งเตือน', 'ปิดแจ้งเตือน', 'ลืมทั้งหมด'];
+const ONB_IDLE = 30 * 60 * 1000; // ทิ้งแบบสอบถามไว้นานกว่านี้ = พักไว้ ข้อความใหม่ไม่ถือเป็นคำตอบ
+const onbActive = (u) => !!(u.onb && u.onb.t && Date.now() - u.onb.t < ONB_IDLE);
+const saveOnb = (u) => { if (u.onb) u.onb.t = Date.now(); return users.save(u); };
+// ตอบเรื่องที่แทรกเข้ามา แล้วถามข้อเดิมต่อ
+const withReask = (u, msgs) => (u.onb ? [...msgs.slice(0, 4), onb.reask(u)] : withMainQR(msgs));
+
 async function handleEvent(ev) {
   if (ev.webhookEventId) {
     if (seenEvents.has(ev.webhookEventId)) return;
@@ -93,18 +100,27 @@ async function handleEvent(ev) {
     for (const x of mm) q = q.slice(0, x.index) + q.slice(x.index + x.length);
     q = q.replace(/น้ององุ่น|องุ่น/g, '').trim();
     if (!q) q = 'สวัสดี';
+    return users.lock(userId, async () => {
     const gu = await users.load(userId);
+    const keepOnb = gu.onb; gu.onb = null;
     if (!gu.name) gu.name = await displayName(userId);
     try {
       const reply = await ai.chat(gu, q + '\n\n(หมายเหตุสำหรับน้ององุ่น: ข้อความนี้มาจากแชทกลุ่ม มีคนอื่นอ่านอยู่ด้วย ห้ามพูดข้อมูลส่วนตัวละเอียดอ่อนของคุณแม่คนนี้ในกลุ่ม ตอบกระชับ)');
+      gu.onb = keepOnb;
       await users.save(gu);
       return send(userId, ev.replyToken, toMsgs(reply));
     } catch (e) {
       console.error('[ai group]', e);
       return;
     }
+    });
   }
+  return users.lock(userId, () => handleUser(ev, userId, redelivery));
+}
+
+async function handleUser(ev, userId, redelivery) {
   let u = await users.load(userId);
+  if (u.onb && !onbActive(u) && ev.type === 'message') u.onb = null;
 
   if (ev.type === 'follow') {
     if (redelivery && u.welcomed) return;
@@ -128,7 +144,7 @@ async function handleEvent(ev) {
       return send(userId, ev.replyToken, [ROOM_READY]);
     }
     const msgs = onb.handlePostback(u, ev.postback.data);
-    await users.save(u);
+    await saveOnb(u);
     return send(userId, ev.replyToken, msgs);
   }
 
@@ -148,8 +164,9 @@ async function handleEvent(ev) {
         { type: 'image', source: { type: 'base64', media_type: type, data: buf.toString('base64') } },
         { type: 'text', text: 'คุณแม่ส่งรูปนี้มา ช่วยอ่านเนื้อหา สรุป จดไว้ และแนะนำว่าควรทำอะไรต่อ' },
       ], '[คุณแม่ส่งรูปภาพ]');
-      await users.save(u);
-      return send(userId, ev.replyToken, withMainQR(toMsgs(reply)));
+      const out = withReask(u, toMsgs(reply));
+      await saveOnb(u);
+      return send(userId, ev.replyToken, out);
     } catch (e) {
       console.error('[image]', e);
       return send(userId, ev.replyToken, [{ type: 'text', text: 'หนูอ่านรูปไม่สำเร็จค่ะ ลองส่งใหม่หรือพิมพ์ข้อความมาแทนนะคะ 🙏' }]);
@@ -164,23 +181,26 @@ async function handleEvent(ev) {
   // คนอื่นที่ค้างอยู่ในโหมดคู่มือ: ออกจากโหมด
   if (u.onb && u.onb.set === 'handbook' && !(await room.isOwner(u))) u.onb = null;
 
-  // กำลังรอคำตอบแบบพิมพ์เอง
-  if (u.onb && u.onb.awaitingText && !['เรียนรู้', 'คู่มือ', 'ช่วย'].includes(text)) {
-    const msgs = onb.handleFreeText(u, text);
-    await users.save(u);
-    return send(userId, ev.replyToken, msgs);
+  // อยู่ระหว่างแบบสอบถาม: พิมพ์ตอบได้เลย ไม่ต้องกดปุ่ม
+  if (u.onb && !COMMANDS.includes(text)) {
+    const q = onb.current(u);
+    let msgs = null;
+    if (/^ข้าม/.test(text) && text.length <= 10) msgs = onb.handlePostback(u, `onb|${q.id}|skip`);
+    else if (/^(พัก|หยุด)/.test(text) && text.length <= 15) msgs = onb.handlePostback(u, 'onb|stop|x');
+    else if (u.onb.awaitingText || onb.matchChoice(q, text) || /^\d{1,2}[.)]?$/.test(text) || (await ai.isAnswer(q, text))) msgs = onb.handleFreeText(u, text);
+    if (msgs) { await saveOnb(u); return send(userId, ev.replyToken, msgs); }
   }
 
   if (text === 'เรียนรู้') {
     const msgs = Object.keys(u.profile).length || u.onb ? [onb.resume(u)] : [onb.startMessage(u)];
-    await users.save(u);
+    await saveOnb(u);
     return send(userId, ev.replyToken, msgs);
   }
   if ((text === 'คู่มือ' || text === 'ดูคู่มือ') && !(await room.isOwner(u))) return send(userId, ev.replyToken, [ROOM_READY]);
   if (text === 'คู่มือ') {
     const has = u.handbook && Object.keys(u.handbook).length;
     const msgs = has || (u.onb && u.onb.set === 'handbook') ? [onb.resume(u, 'handbook')] : [onb.startMessage(u, 'handbook')];
-    await users.save(u);
+    await saveOnb(u);
     return send(userId, ev.replyToken, msgs);
   }
   if (text === 'ดูคู่มือ') {
@@ -226,13 +246,20 @@ async function handleEvent(ev) {
   if (!DRY) { try { await client.showLoadingAnimation({ chatId: userId, loadingSeconds: 60 }); } catch {} }
   try {
     const reply = await ai.chat(u, text);
-    await users.save(u);
-    return send(userId, ev.replyToken, withMainQR(toMsgs(reply)));
+    const out = withReask(u, toMsgs(reply));
+    await saveOnb(u);
+    return send(userId, ev.replyToken, out);
   } catch (e) {
     console.error('[ai]', e);
     return send(userId, ev.replyToken, [{ type: 'text', text: 'ขอโทษค่ะ ตอนนี้หนูสะดุดนิดหน่อย ลองส่งอีกครั้งในอีกสักครู่นะคะ 🙏' }]);
   }
 }
+
+const addNote = (id, text) => users.lock(id, async () => {
+  const f = await users.load(id);
+  f.notes = [...f.notes, { t: new Date().toISOString(), text }].slice(-100);
+  await users.save(f);
+});
 
 // ---------- page watcher ----------
 async function runPageCheck({ notify = true, reuse = null } = {}) {
@@ -252,8 +279,7 @@ async function runPageCheck({ notify = true, reuse = null } = {}) {
         const s = await ai.summarizePagePosts(x, r.newLines);
         if (!s) continue;
         if (x.alerts === 'important' && !s.important) continue;
-        x.notes.push({ t: new Date().toISOString(), text: 'โพสต์เพจ Oneness: ' + s.text.slice(0, 600) });
-        await users.save(x);
+        await addNote(x.id, 'โพสต์เพจ Oneness: ' + s.text.slice(0, 600));
         const msgs = [{ type: 'text', text: `📣 เพจ Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${page.PAGE_URL}\nอยากให้หนูช่วยหาไอเดียหรือวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
         if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
       } catch (e) { console.error('[notify]', x.id, e.message); }
@@ -307,9 +333,7 @@ async function ingestPosts({ posts = [], baseline = false, notify = true } = {})
       const s = await ai.summarizePagePosts(x, lines);
       if (!s) continue;
       if (x.alerts === 'important' && !s.important) continue;
-      x.notes.push({ t: now, text: 'โพสต์โรงเรียน Oneness: ' + s.text.slice(0, 600) });
-      if (x.notes.length > 100) x.notes = x.notes.slice(-100);
-      await users.save(x);
+      await addNote(x.id, 'โพสต์โรงเรียน Oneness: ' + s.text.slice(0, 600));
       const msgs = [{ type: 'text', text: `📣 โรงเรียน Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${links.join('\n🔗 ')}\nอยากให้หนูช่วยวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
       if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
       result.notified++;
@@ -352,6 +376,13 @@ app.use((err, req, res, next) => { if (err instanceof line.SignatureValidationFa
 module.exports = { handleEvent, app, runPageCheck, ingestPosts };
 if (require.main === module) {
   const port = process.env.PORT || 3000;
-  app.listen(port, () => console.log('listening on', port));
+  const srv = app.listen(port, () => console.log('listening on', port));
+  // ก่อนปิด (เช่น ตอนอัปเดต) ตอบข้อความที่ค้างให้เสร็จก่อน
+  process.once('SIGTERM', async () => {
+    console.log('[shutdown] finishing pending messages');
+    srv.close();
+    await Promise.race([users.idle(), new Promise((r) => setTimeout(r, 25000))]);
+    process.exit(0);
+  });
   db.init().then(() => room.setup(displayName)).catch((e) => console.error('[init] failed', e.message));
 }

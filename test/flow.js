@@ -52,5 +52,24 @@ const onb = require('../lib/onboarding');
   assert.equal((await room.handbookFor(own)).hb_fee, 'ลับ');
   await m2('Unew2', 'คู่มือ'); await handleEvent({ type: 'postback', replyToken: 't', source: { userId: 'Unew2' }, postback: { data: 'onb|hb_time|other' } });
   u = await users.load('Unew2'); assert.ok(!u.onb); assert.equal(Object.keys(u.handbook).length, 0);
+  // พิมพ์ตอบแทนกดปุ่ม / แทรกเรื่องอื่น / กดระหว่าง AI ตอบ
+  const Q = 'Utype'; let chats = 0, slow = 0;
+  ai.isAnswer = async (q, t) => !/ชุด/.test(t);
+  ai.chat = async (x) => { chats++; assert.ok(x.onb); if (slow) await new Promise((r) => setTimeout(r, slow)); return 'ตอบเรื่องชุด'; };
+  const post = (data) => handleEvent({ type: 'postback', replyToken: 't', source: { userId: Q }, postback: { data } });
+  await m2(Q, 'สวัสดี');
+  await m2(Q, 'แม่เตย'); await m2(Q, 'มะลิ'); await m2(Q, '1.');
+  u = await users.load(Q); assert.deepEqual(u.profile, { callme: 'แม่เตย', child: 'มะลิ', class: 'K.1/1' }); assert.equal(chats, 0);
+  slow = 150;
+  await Promise.all([m2(Q, 'พรุ่งนี้ใส่ชุดอะไร'), new Promise((r) => setTimeout(r, 30)).then(() => post('onb|commute|0'))]);
+  u = await users.load(Q); assert.equal(chats, 1); assert.equal(u.profile.commute, 'แม่ไปส่งเอง'); assert.equal(u.onb.idx, 4);
+  await m2(Q, 'ข้าม'); await m2(Q, 'พักไว้ก่อน'); u = await users.load(Q); assert.equal(u.onb, null);
+  await m2(Q, 'เรียนรู้'); u = await users.load(Q); assert.equal(onb.current(u).id, 'area');
+  for (const t of ['นนทบุรี', 'วาดรูป', 'ข่าว', 'กลางๆ', 'สวน', 'ไม่มี', 'แจ้งทุกโพสต์', 'สั้น', 'ไม่มีค่ะ']) await m2(Q, t);
+  u = await users.load(Q); assert.equal(u.onb, null); assert.equal(Object.keys(u.profile).length, 13);
+  // ทิ้งไว้นาน = ไม่ถือเป็นคำตอบ
+  u.profile = {}; u.onb = { set: 'profile', idx: 0, awaitingText: true, t: Date.now() - 3600e3 }; await users.save(u);
+  ai.chat = async (x) => { assert.equal(x.onb, null); return 'ok'; };
+  await m2(Q, 'พรุ่งนี้หยุดไหม'); u = await users.load(Q); assert.deepEqual(u.profile, {});
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });
