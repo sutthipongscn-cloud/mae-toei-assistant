@@ -65,8 +65,18 @@ const onb = require('../lib/onboarding');
   u = await users.load(Q); assert.equal(chats, 1); assert.equal(u.profile.commute, 'แม่ไปส่งเอง'); assert.equal(u.onb.idx, 4);
   await m2(Q, 'ข้าม'); await m2(Q, 'พักไว้ก่อน'); u = await users.load(Q); assert.equal(u.onb, null);
   await m2(Q, 'เรียนรู้'); u = await users.load(Q); assert.equal(onb.current(u).id, 'area');
-  for (const t of ['นนทบุรี', 'วาดรูป', 'ข่าว', 'กลางๆ', 'สวน', 'ไม่มี', 'แจ้งทุกโพสต์', 'สั้น', 'ไม่มีค่ะ']) await m2(Q, t);
+  for (const t of ['นนทบุรี', 'วาดรูป', 'ข่าว', 'กลางๆ', 'สวน', 'มีอาหารที่แพ้', 'ถั่วลิสง', 'แจ้งทุกโพสต์', 'สั้น', 'ไม่มีค่ะ']) await m2(Q, t);
   u = await users.load(Q); assert.equal(u.onb, null); assert.equal(Object.keys(u.profile).length, 13);
+  assert.equal(u.profile.food, 'แพ้ถั่วลิสง');
+  // การ์ด + จัดบันทึกเก่า + แก้ของเดิม
+  const cards = require('../lib/cards');
+  u.facts = [{ t: '2026-12-24', text: 'ตารางชุด: จันทร์ = ชุดนักเรียน | พุธ = พละ' }]; u.profile.food = 'มีอาหารที่แพ้'; await users.save(u);
+  const c = JSON.stringify(cards.memoryCards(u)); assert.ok(c.includes('ยังไม่ได้บอกว่าแพ้อะไร') && c.includes('onb|food|allergy') && !c.includes(' | '));
+  assert.ok(cards.plain(cards.memoryCards(u)[0]).text.includes('ชื่อเล่น: มะลิ'));
+  let tidied = 0; ai.tidy = async () => { tidied++; return { facts: [ai.makeEntry({ title: 'ตารางชุด', lines: ['พุธ: ชุดนักเรียน'] })], notes: [] }; };
+  await m2(Q, 'ข้อมูลที่จำไว้'); await m2(Q, 'ข้อมูลที่จำไว้'); assert.equal(tidied, 1);
+  u = await users.load(Q); assert.equal(u.facts.length, 1); assert.ok((await db.get('backup:' + Q)).facts.length);
+  await post('onb|food|allergy'); await m2(Q, 'กุ้ง'); u = await users.load(Q); assert.equal(u.profile.food, 'แพ้กุ้ง'); assert.equal(u.onb, null);
   // ทิ้งไว้นาน = ไม่ถือเป็นคำตอบ
   u.profile = {}; u.onb = { set: 'profile', idx: 0, awaitingText: true, t: Date.now() - 3600e3 }; await users.save(u);
   ai.chat = async (x) => { assert.equal(x.onb, null); return 'ok'; };

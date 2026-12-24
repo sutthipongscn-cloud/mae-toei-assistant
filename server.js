@@ -6,6 +6,7 @@ const onb = require('./lib/onboarding');
 const ai = require('./lib/ai');
 const page = require('./lib/pagewatch');
 const room = require('./lib/room');
+const cards = require('./lib/cards');
 
 const DRY = process.env.DRY_RUN === '1';
 const config = { channelAccessToken: process.env.LINE_CHANNEL_ACCESS_TOKEN || 'x', channelSecret: process.env.LINE_CHANNEL_SECRET || 'x' };
@@ -38,8 +39,9 @@ async function send(userId, replyToken, msgs) {
   msgs = msgs.slice(0, 5);
   if (DRY) { console.log('[DRY send]', JSON.stringify(msgs, null, 1)); return; }
   if (replyToken) {
-    try { await client.replyMessage({ replyToken, messages: msgs }); return; } catch (e) { console.warn('[reply failed -> push]', e.message); }
+    try { await client.replyMessage({ replyToken, messages: msgs }); return; } catch (e) { console.warn('[reply failed -> push]', e.message, String(e.body || '').slice(0, 300)); }
   }
+  if (msgs.some((m) => m.type === 'flex')) msgs = msgs.map((m) => (m.type === 'flex' ? cards.plain(m) : m));
   await client.pushMessage({ to: userId, messages: msgs });
 }
 async function displayName(userId) {
@@ -54,10 +56,10 @@ const WELCOME = (name) => [
   },
   {
     type: 'text',
-    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็ก Facebook และ IG ช่วงเที่ยง มีโพสต์ใหม่หนูจะสรุปให้\n🏫 ตอบเรื่องห้อง K.1/1: เช่น เวลาเรียน ชุดแต่ละวัน ของที่ต้องเตรียม\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nขอทำความรู้จักคุณแม่กับน้องหน่อยนะคะ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
+    text: 'หนูช่วยได้แบบนี้ค่ะ 🎀\n\n📌 จดประกาศและรูปใบแจ้ง\n🏫 ตอบเรื่องห้อง K.1/1 เช่น ชุด เวลาเรียน\n💡 แนะนำที่เที่ยว กิจกรรม ของใช้น้อง\n🔔 สรุปโพสต์ใหม่จากเพจโรงเรียน\n\nขอรู้จักคุณแม่กับน้องก่อนนะคะ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลย 👇',
   },
 ];
-const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลของคุณแม่/ครอบครัว (ข้ามได้)\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
+const HELP = 'หนูช่วยได้แบบนี้ค่ะ 🎀\n\nส่งมาได้เลย\n• ประกาศหรือรูปใบแจ้ง หนูจดและสรุปให้\n• คำถาม เช่น "พรุ่งนี้ใส่ชุดอะไร"\n• ให้หาข้อมูล เช่น "หาคอร์สว่ายน้ำเด็ก"\n\nคำสั่งลัด\n• เรียนรู้: บอกข้อมูลครอบครัว\n• ข้อมูลที่จำไว้: ดูที่จดไว้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน: ข่าวจากเพจ\n• ลืมทั้งหมด: ล้างความจำ';
 
 const ROOM_READY = { type: 'text', text: 'เรื่องของห้อง K.1/1 มีคนจดไว้ให้แล้วค่ะ 🏫 ไม่ต้องกรอกเอง ถามหนูได้เลย เช่น "พรุ่งนี้ใส่ชุดอะไร"\n\nถ้าอยากให้หนูรู้จักน้อง พิมพ์ "เรียนรู้" ได้เลยนะคะ 🎀', quickReply: MAIN_QR };
 // ---------- event handling ----------
@@ -116,6 +118,19 @@ async function handleEvent(ev) {
     });
   }
   return users.lock(userId, () => handleUser(ev, userId, redelivery));
+}
+
+// บันทึกแบบเก่า (ข้อความยาว) -> จัดใหม่ครั้งเดียว เก็บของเดิมไว้ที่ backup:<id>
+async function tidyOnce(u) {
+  if (![...u.facts, ...u.notes].some((x) => !x.title)) return;
+  if (!DRY) { try { await client.showLoadingAnimation({ chatId: u.id, loadingSeconds: 60 }); } catch {} }
+  try {
+    const n = await ai.tidy(u);
+    await db.set('backup:' + u.id, { at: new Date().toISOString(), facts: u.facts, notes: u.notes });
+    console.log(`[tidy] facts ${u.facts.length}->${n.facts.length} notes ${u.notes.length}->${n.notes.length}`);
+    u.facts = n.facts; u.notes = n.notes;
+    await users.save(u);
+  } catch (e) { console.error('[tidy]', e.message); }
 }
 
 async function handleUser(ev, userId, redelivery) {
@@ -204,22 +219,13 @@ async function handleUser(ev, userId, redelivery) {
     return send(userId, ev.replyToken, msgs);
   }
   if (text === 'ดูคู่มือ') {
-    const rows = onb.handbookSummary(u);
-    const out = rows.length ? '📖 คู่มือห้อง K.1/1 ที่หนูจดไว้\n\n' + rows.join('\n\n') : 'ยังไม่มีคู่มือเลยค่ะ พิมพ์ "คู่มือ" แล้วช่วยกันเติมได้เลยนะคะ 📖';
-    return send(userId, ev.replyToken, withMainQR(toMsgs(out)));
+    if (!Object.keys(u.handbook || {}).length) return send(userId, ev.replyToken, withMainQR([{ type: 'text', text: 'ยังไม่มีคู่มือเลยค่ะ พิมพ์ "คู่มือ" เพื่อเริ่มได้เลยนะคะ 📖' }]));
+    return send(userId, ev.replyToken, withMainQR(cards.handbookCard(u.handbook)));
   }
   if (text === 'ช่วย' || text === 'help') return send(userId, ev.replyToken, withMainQR([{ type: 'text', text: HELP }]));
   if (text === 'ข้อมูลที่จำไว้') {
-    const rows = onb.summary(u);
-    const notes = u.notes.slice(-8).map((n) => `• [${n.t.slice(5, 10)}] ${n.text}`);
-    const facts = u.facts.slice(-8).map((f) => `• ${f.text}`);
-    const out = [
-      rows.length ? '🧠 สิ่งที่หนูรู้จักคุณแม่\n' + rows.join('\n') : 'ยังไม่ได้เรียนรู้เลยค่ะ พิมพ์ "เรียนรู้" ได้เลยนะคะ',
-      facts.length ? '\n📝 ที่หนูจำเพิ่ม\n' + facts.join('\n') : '',
-      notes.length ? '\n📌 อัพเดตล่าสุด\n' + notes.join('\n') : '',
-      `\n🔔 แจ้งเตือนเพจ: ${{ all: 'ทุกโพสต์', important: 'เฉพาะเรื่องสำคัญ', off: 'ปิด' }[u.alerts]}`,
-    ].join('\n');
-    return send(userId, ev.replyToken, withMainQR(toMsgs(out)));
+    await tidyOnce(u);
+    return send(userId, ev.replyToken, withMainQR(cards.memoryCards(u)));
   }
   if (text === 'ปิดแจ้งเตือน' || text === 'เปิดแจ้งเตือน') {
     u.alerts = text === 'ปิดแจ้งเตือน' ? 'off' : 'all'; await users.save(u);
@@ -257,7 +263,8 @@ async function handleUser(ev, userId, redelivery) {
 
 const addNote = (id, text) => users.lock(id, async () => {
   const f = await users.load(id);
-  f.notes = [...f.notes, { t: new Date().toISOString(), text }].slice(-100);
+  const [title, ...rest] = text.split(/\n+/).map((x) => x.replace(/^•\s*/, '').trim()).filter(Boolean);
+  f.notes = [...f.notes, ai.makeEntry({ title, lines: rest })].filter(Boolean).slice(-100);
   await users.save(f);
 });
 
@@ -279,7 +286,7 @@ async function runPageCheck({ notify = true, reuse = null } = {}) {
         const s = await ai.summarizePagePosts(x, r.newLines);
         if (!s) continue;
         if (x.alerts === 'important' && !s.important) continue;
-        await addNote(x.id, 'โพสต์เพจ Oneness: ' + s.text.slice(0, 600));
+        await addNote(x.id, 'โพสต์โรงเรียน Oneness: ' + s.text.slice(0, 600));
         const msgs = [{ type: 'text', text: `📣 เพจ Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${page.PAGE_URL}\nอยากให้หนูช่วยหาไอเดียหรือวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
         if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
       } catch (e) { console.error('[notify]', x.id, e.message); }
@@ -384,5 +391,9 @@ if (require.main === module) {
     await Promise.race([users.idle(), new Promise((r) => setTimeout(r, 25000))]);
     process.exit(0);
   });
+  // ให้ LINE ตรวจรูปแบบการ์ดด้วยข้อมูลสมมติ (ไม่ส่งหาใคร)
+  const demo = { profile: Object.fromEntries(onb.QUESTIONS.map((q) => [q.id, q.choices[2] || 'ทดสอบ'])), facts: [ai.makeEntry({ title: 'ตาราง', lines: ['จันทร์: ชุดนักเรียน'] })], notes: [{ t: '2026-01-01', text: 'ทดสอบ: ก | ข' }] };
+  client.validateReply({ messages: [...withMainQR(cards.memoryCards(demo)), ...cards.handbookCard({ hb_time: 'ทดสอบ' })] })
+    .then(() => console.log('[cards] LINE accepted')).catch((e) => console.error('[cards] LINE rejected', e.message, String(e.body || '').slice(0, 500)));
   db.init().then(() => room.setup(displayName)).catch((e) => console.error('[init] failed', e.message));
 }
