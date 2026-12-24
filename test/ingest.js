@@ -24,6 +24,15 @@ const assert = require('assert');
   r = await post({ posts: [A, B, { source: 'facebook', text: 'สั้น' }] }); assert.equal(r.j.new, 1); assert.equal(r.j.notified, 1); assert.equal(calls, 1);
   r = await post({ posts: [{ ...B, url: 'https://ig/other', text: B.text + '  ' }] }); assert.equal(r.j.new, 0);
   const u2 = await users.load('Utest'); assert.ok(u2.notes.some((n) => n.text.includes('โพสต์โรงเรียน')));
+  // FB/IG เรื่องเดียวกันท้ายต่างกัน = ซ้ำ, วันที่ต่าง = ใหม่
+  const L = 'ประกาศจากโรงเรียน เรื่องการแต่งกายของนักเรียนทุกระดับชั้นในกิจกรรมพิเศษประจำเดือน วันที่ ';
+  r = await post({ posts: [{ source: 'facebook', text: L + '5 ม.ค. ค่ะ' }], notify: false }); assert.equal(r.j.new, 1);
+  r = await post({ posts: [{ source: 'instagram', text: L + '5 ม.ค. นะคะ ขอบคุณค่ะ' }], notify: false }); assert.equal(r.j.new, 0);
+  r = await post({ posts: [{ source: 'instagram', text: L + '9 ม.ค. ค่ะ' }], notify: false }); assert.equal(r.j.new, 1);
+  // ส่งตรงคนเดียว ไม่ซ้ำ
+  const D = { to: 'เตย', text: 'สรุป', title: 'สรุปโพสต์', lines: ['ก'], id: 'd1' };
+  r = await post({ direct: D }); assert.equal(r.j.sent, 1); r = await post({ direct: D }); assert.equal(r.j.duplicate, true);
+  r = await post({ direct: { ...D, id: 'd2', to: 'ไม่มี' } }); assert.equal(r.j.sent, 0);
   srv.close(); console.log('INGEST OK');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

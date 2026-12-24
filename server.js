@@ -312,7 +312,9 @@ const SOURCE_URL = {
   instagram: process.env.IG_URL || 'https://www.instagram.com/oneness_nonthaburi/',
 };
 const normText = (t) => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 400);
-const postHash = (p) => crypto.createHash('sha1').update(normText(p.text)).digest('hex').slice(0, 16);
+// FB กับ IG โพสต์เรื่องเดียวกันแต่ท้ายข้อความต่างกันได้: เทียบต้นข้อความ + ตัวเลขทั้งหมด (วันที่/เวลา)
+const postKey = (t) => { const n = normText(String(t || '').slice(0, 3000)).replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); return n.slice(0, 60) + '|' + (String(t || '').replace(/https?:\/\/\S+/g, '').match(/\d+/g) || []).join(','); };
+const postHash = (p) => crypto.createHash('sha1').update(postKey(p.text)).digest('hex').slice(0, 16);
 
 async function ingestPosts({ posts = [], baseline = false, notify = true } = {}) {
   const clean = posts
@@ -359,11 +361,24 @@ app.get('/ingest', (req, res) => {
 let h=location.hash.slice(1); history.replaceState(null,'',location.pathname);
 h=h.replace(/-/g,'+').replace(/_/g,'/'); while(h.length%4)h+='=';
 const d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(h),c=>c.charCodeAt(0))));
-const r=await fetch('/ingest/posts',{method:'POST',headers:{'content-type':'application/json','x-ingest-key':d.key},body:JSON.stringify({posts:d.posts,baseline:!!d.baseline})});
-const j=await r.json(); o.textContent=JSON.stringify(j); document.title='ingest: '+(j.ok?'ok new='+j.new+' notified='+j.notified+(j.baseline?' baseline':''):'error '+r.status);
+const r=await fetch('/ingest/posts',{method:'POST',headers:{'content-type':'application/json','x-ingest-key':d.key},body:JSON.stringify({posts:d.posts,baseline:!!d.baseline,direct:d.direct})});
+const j=await r.json(); o.textContent=JSON.stringify(j); document.title='ingest: '+(d.direct?'direct '+JSON.stringify(j):j.ok?'ok new='+j.new+' notified='+j.notified+(j.baseline?' baseline':''):'error '+r.status);
 }catch(e){o.textContent='error '+e.message;document.title='ingest: error '+e.message}})();
 </script>`);
 });
+
+// ส่งข้อความที่เตรียมไว้ให้คนเดียว (หาจากชื่อ LINE ต้องเจอคนเดียวเท่านั้น) กันส่งซ้ำด้วย id
+async function sendDirect({ to, text, title, lines, id }) {
+  if (!to || !text || !id) throw new Error('direct needs to, text, id');
+  if (await db.get('direct:' + id)) return { ok: true, sent: 0, duplicate: true };
+  const hits = [];
+  for (const u of await users.all()) if ((await displayName(u.id)).toLowerCase().includes(String(to).toLowerCase())) hits.push(u.id);
+  if (hits.length !== 1) return { ok: false, sent: 0, matches: hits.length };
+  await db.set('direct:' + id, { at: new Date().toISOString() });
+  try { await send(hits[0], null, [{ type: 'text', text: String(text).slice(0, 4900) }]); } catch (e) { await db.set('direct:' + id, null); throw e; }
+  if (title) await users.lock(hits[0], async () => { const f = await users.load(hits[0]); f.notes = [...f.notes, ai.makeEntry({ title, lines })].filter(Boolean).slice(-100); await users.save(f); });
+  return { ok: true, sent: 1 };
+}
 
 app.post('/ingest/posts', express.json({ limit: '300kb' }), async (req, res) => {
   const secret = process.env.INGEST_SECRET || process.env.CRON_SECRET;
@@ -371,6 +386,7 @@ app.post('/ingest/posts', express.json({ limit: '300kb' }), async (req, res) => 
   if (!secret || given !== secret) return res.status(403).json({ ok: false });
   try {
     const b = req.body || {};
+    if (b.direct) return res.json(await sendDirect(b.direct));
     res.json(await ingestPosts({ posts: Array.isArray(b.posts) ? b.posts : [], baseline: !!b.baseline, notify: b.notify !== false }));
   } catch (e) { console.error('[ingest]', e); res.status(500).json({ ok: false, error: e.message }); }
 });
