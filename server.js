@@ -54,17 +54,29 @@ const WELCOME = (name) => [
   },
   {
     type: 'text',
-    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็กวันละ 3 รอบ (8:00 / 13:00 / 17:00) มีโพสต์ใหม่หนูบอกทันที\n📖 จดคู่มือห้อง: คุณแม่เล่าเรื่องโรงเรียนให้หนูฟัง (เวลา ชุด ค่าใช้จ่าย ฯลฯ) หนูจะจดไว้ตอบให้ตลอด\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nเริ่มด้วยการให้หนูรู้จักครอบครัวหน่อยไหมคะ? แค่กดเลือกคำตอบ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
-    quickReply: { items: [
-      { type: 'action', action: { type: 'message', label: 'เรียนรู้เลย 🎀', text: 'เรียนรู้' } },
-      { type: 'action', action: { type: 'message', label: 'ไว้ก่อนนะ', text: 'ช่วย' } },
-    ] },
+    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็ก Facebook และ IG ช่วงเที่ยง มีโพสต์ใหม่หนูจะสรุปให้\n📖 จดคู่มือห้อง: คุณแม่เล่าเรื่องโรงเรียนให้หนูฟัง (เวลา ชุด ค่าใช้จ่าย ฯลฯ) หนูจะจดไว้ตอบให้ตลอด\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nขอทำความรู้จักคุณแม่กับน้องหน่อยนะคะ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
   },
 ];
 const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลของคุณแม่/ครอบครัว (ข้ามได้)\n• คู่มือ = ช่วยกันจดคู่มือห้อง (เวลา ชุด ค่าใช้จ่าย ฯลฯ)\n• ดูคู่มือ = ดูคู่มือที่จดไว้\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
 
 // ---------- event handling ----------
+// ข้อความต้อนรับ + เริ่มถามข้อแรกเลย (เรียกว่าอะไร -> ชื่อน้อง -> ...)
+async function welcome(u, replyToken) {
+  u.name = u.name || (await displayName(u.id));
+  u.welcomed = true;
+  const first = [].concat(onb.startMessage(u, 'profile'));
+  await users.save(u);
+  return send(u.id, replyToken, [...WELCOME(u.name), ...first]);
+}
+const seenEvents = new Set(); // กัน LINE ส่ง event เดิมซ้ำ (webhook redelivery)
 async function handleEvent(ev) {
+  if (ev.webhookEventId) {
+    if (seenEvents.has(ev.webhookEventId)) return;
+    seenEvents.add(ev.webhookEventId);
+    if (seenEvents.size > 1000) seenEvents.delete(seenEvents.values().next().value);
+  }
+  const redelivery = !!(ev.deliveryContext && ev.deliveryContext.isRedelivery);
+  if (!DRY) console.log('[event]', ev.type, (ev.source && ev.source.type) || '-', redelivery ? 'redelivery' : '');
   const userId = ev.source && ev.source.userId;
   if (!userId) return;
   // ในกลุ่ม/ห้อง: ตอบเฉพาะเมื่อแท็กบอทหรือเรียกว่า "น้ององุ่น" เท่านั้น (ไม่รับคำสั่ง ไม่ตอบรูป)
@@ -94,9 +106,19 @@ async function handleEvent(ev) {
   let u = await users.load(userId);
 
   if (ev.type === 'follow') {
-    u.name = await displayName(userId);
-    await users.save(u);
-    return send(userId, ev.replyToken, WELCOME(u.name));
+    if (redelivery && u.welcomed) return;
+    return welcome(u, ev.replyToken);
+  }
+
+  // ตอนแอดบอทอาจหลับจนพลาด event follow -> ทักทายตอนส่งข้อความแรกแทน
+  const known = u.welcomed || (u.history || []).length || Object.keys(u.profile || {}).length || u.onb;
+  if (ev.type === 'message' && !known) {
+    const t = ev.message.type === 'text' ? ev.message.text.trim() : '';
+    await welcome(u, ev.replyToken);
+    // ทักสั้นๆ / สติกเกอร์ / สั่งเรียนรู้ : ต้อนรับอย่างเดียวพอ
+    if (ev.message.type !== 'image' && (!t || t === 'เรียนรู้' || t.length <= 12)) return;
+    u.onb = null; // มีเรื่องส่งมาจริง ให้ตอบเรื่องนั้นต่อ ไม่เอาไปเป็นคำตอบแบบสอบถาม
+    ev = { ...ev, replyToken: null };
   }
 
   if (ev.type === 'postback' && ev.postback.data.startsWith('onb|')) {

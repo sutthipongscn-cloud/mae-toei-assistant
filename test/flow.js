@@ -31,5 +31,14 @@ const onb = require('../lib/onboarding');
   assert.equal(u.handbook.hb_time, 'เข้า 8:30 เลิก 15:00'); assert.ok(!u.handbook.hb_uniform); assert.equal(u.onb, null);
   await msg('ดูคู่มือ');
   await msg('ข้อมูลที่จำไว้'); await msg('วันศุกร์แต่งชุดไทย');
+  // พลาด follow: ข้อความแรกต้องได้คำต้อนรับ + เริ่มถาม
+  const m2 = (id, text, extra = {}) => handleEvent({ type: 'message', replyToken: 't', source: { userId: id }, message: { type: 'text', text }, ...extra });
+  await m2('Unew1', 'สวัสดี');
+  u = await users.load('Unew1'); assert.ok(u.welcomed); assert.ok(u.onb); assert.equal(u.notes.length, 0);
+  await handleEvent({ type: 'follow', replyToken: 't', source: { userId: 'Unew1' }, deliveryContext: { isRedelivery: true } });
+  await m2('Unew2', 'พรุ่งนี้โรงเรียนให้แต่งชุดไทยค่ะ');
+  u = await users.load('Unew2'); assert.ok(u.welcomed); assert.equal(u.notes.length, 1);
+  await m2('Unew2', 'ข้อความซ้ำ ทดสอบ', { webhookEventId: 'e1' }); await m2('Unew2', 'ข้อความซ้ำ ทดสอบ', { webhookEventId: 'e1' });
+  u = await users.load('Unew2'); assert.equal(u.notes.length, 2);
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });
