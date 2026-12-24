@@ -12,16 +12,16 @@ const onb = require('../lib/onboarding');
   const pb = (data) => handleEvent({ type: 'postback', replyToken: 't', source: { userId: U }, postback: { data } });
   await handleEvent({ type: 'follow', replyToken: 't', source: { userId: U } });
   await msg('เรียนรู้');
-  await pb('onb|callme|0');           // เลือกตัวเลือก
+  await pb('onb|relation|1'); await msg('แม่เตย');
   await pb('onb|child|other');        // อื่นๆ -> พิมพ์เอง
   await msg('น้องเตยน้อย');
   await pb('onb|class|skip');         // ข้าม
-  for (const q of onb.QUESTIONS.slice(3)) await pb(`onb|${q.id}|skip`);
+  for (const q of onb.QUESTIONS.slice(4)) await pb(`onb|${q.id}|skip`);
   let u = await users.load(U);
-  assert.equal(u.profile.callme, 'แม่เตย'); assert.equal(u.profile.child, 'น้องเตยน้อย'); assert.ok(!u.profile.class);
+  assert.equal(onb.callName(u), 'แม่เตย'); assert.equal(u.profile.child, 'น้องเตยน้อย'); assert.ok(!u.profile.class);
   assert.equal(u.onb, null);
-  await pb('onb|alerts|1'); // กลับมาตอบแจ้งเตือน = เฉพาะเรื่องสำคัญ
-  u = await users.load(U); assert.equal(u.alerts, 'important');
+  await pb('onb|alerts|1');
+  u = await users.load(U); assert.equal(u.alerts, 'off');
   // คู่มือกลาง: ตั้งเจ้าของจากชื่อ LINE
   const room = require('../lib/room');
   await room.setup(async (id) => (id === U ? 'Nat' : 'x'));
@@ -58,14 +58,14 @@ const onb = require('../lib/onboarding');
   ai.chat = async (x) => { chats++; assert.ok(x.onb); if (slow) await new Promise((r) => setTimeout(r, slow)); return 'ตอบเรื่องชุด'; };
   const post = (data) => handleEvent({ type: 'postback', replyToken: 't', source: { userId: Q }, postback: { data } });
   await m2(Q, 'สวัสดี');
-  await m2(Q, 'แม่เตย'); await m2(Q, 'มะลิ'); await m2(Q, '1.');
-  u = await users.load(Q); assert.deepEqual(u.profile, { callme: 'แม่เตย', child: 'มะลิ', class: 'K.1/1' }); assert.equal(chats, 0);
+  await m2(Q, 'พิมพ์เอง'); await m2(Q, 'แม่'); await m2(Q, 'เตย'); await m2(Q, 'มะลิ'); await m2(Q, '1.');
+  u = await users.load(Q); assert.deepEqual(u.profile, { relation: 'แม่', callme: 'เตย', child: 'มะลิ', class: 'K.1/1' }); assert.equal(chats, 0);
   slow = 150;
   await Promise.all([m2(Q, 'พรุ่งนี้ใส่ชุดอะไร'), new Promise((r) => setTimeout(r, 30)).then(() => post('onb|commute|0'))]);
-  u = await users.load(Q); assert.equal(chats, 1); assert.equal(u.profile.commute, 'แม่ไปส่งเอง'); assert.equal(u.onb.idx, 4);
+  u = await users.load(Q); assert.equal(chats, 1); assert.equal(u.profile.commute, 'รถส่วนตัว'); assert.equal(u.onb.idx, 5);
   await m2(Q, 'ข้าม'); await m2(Q, 'พักไว้ก่อน'); u = await users.load(Q); assert.equal(u.onb, null);
   await m2(Q, 'เรียนรู้'); u = await users.load(Q); assert.equal(onb.current(u).id, 'area');
-  for (const t of ['นนทบุรี', 'วาดรูป', 'ข่าว', 'กลางๆ', 'สวน', 'มีอาหารที่แพ้', 'ถั่วลิสง', 'แจ้งทุกโพสต์', 'สั้น', 'ไม่มีค่ะ']) await m2(Q, t);
+  for (const t of ['นนทบุรี', 'วาดรูป', 'ข่าว', 'สวน', 'มีอาหารที่แพ้', 'ถั่วลิสง', 'ให้แจ้งเตือน', 'สั้น', 'ไม่มีค่ะ']) await m2(Q, t);
   u = await users.load(Q); assert.equal(u.onb, null); assert.equal(Object.keys(u.profile).length, 13);
   assert.equal(u.profile.food, 'แพ้ถั่วลิสง');
   // การ์ด + จัดบันทึกเก่า + แก้ของเดิม
@@ -88,5 +88,21 @@ const onb = require('../lib/onboarding');
   const ex = await users.load(U); assert.ok(!(await room.isOwner(ex))); assert.ok(!(await room.handbookFor(ex)).hb_fee);
   ad.welcomed = true; await users.save(ad); await m2('Uadm', 'ลืมทั้งหมด'); ad = await users.load('Uadm'); assert.ok(ad.handbook.hb_time);
   await m2('Uadm', 'คู่มือ'); ad = await users.load('Uadm'); assert.equal(onb.current(ad).id, 'hb_uniform');
+  // ทุกข้อ: "พิมพ์เอง" เป็นปุ่มแรก และไม่เกินที่ LINE รับ
+  for (const set of ['profile', 'handbook']) for (let k = 0; k < (set === 'profile' ? onb.QUESTIONS : onb.HANDBOOK).length; k++) {
+    const m = onb.reask({ profile: {}, onb: { set, idx: k } }); assert.ok(m.quickReply.items[0].action.label.startsWith('พิมพ์เอง')); assert.ok(m.quickReply.items.length <= 13);
+  }
+  const N = (relation, callme) => onb.callName({ profile: { relation, callme } });
+  assert.deepEqual([N('แม่', 'เตย'), N('แม่', 'แม่เตย'), N('อา', 'อาร์ม'), N('ตา', 'ตาล'), N('พ่อ', ''), N('', '')], ['แม่เตย', 'แม่เตย', 'อาอาร์ม', 'ตาตาล', 'คุณพ่อ', '']);
+  // ย้ายข้อมูลเดิม
+  const mig = require('../lib/migrate');
+  for (const x of await users.all()) if (x.handbook && x.id !== 'Uadm') await users.save({ ...x, handbook: {} });
+  await users.save({ ...(await users.load('Utoe')), handbook: { hb_time: 'เข้า 8:30' }, profile: { callme: 'คุณแม่', child: 'Harper', budget: 'กลางๆ', alerts: 'เฉพาะเรื่องสำคัญ' }, alerts: 'important' });
+  await users.save({ ...(await users.load('Uadm')), handbook: { hb_time: 'เข้า 8:30', hb_bring: 'ขวดน้ำ' }, facts: [] });
+  await mig.run(async (id) => (id === 'Utoe' ? '...Toeii...' : 'Nat')); await mig.run(async () => 'x');
+  const te = await users.load('Utoe'), na = await users.load('Uadm');
+  assert.equal(onb.callName(te), 'แม่เตย'); assert.equal(te.alerts, 'all'); assert.equal(te.profile.alerts, 'ให้แจ้งเตือน'); assert.ok(!te.profile.budget);
+  assert.deepEqual(te.handbook, {}); assert.equal(te.facts.length, 1); assert.deepEqual(na.handbook, {}); assert.equal(na.facts.length, 1); assert.equal(na.facts[0].lines[0], 'ขวดน้ำ');
+  assert.ok((await db.get('backup:learn-v2:Utoe')).handbook.hb_time);
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });
