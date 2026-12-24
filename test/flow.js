@@ -22,6 +22,10 @@ const onb = require('../lib/onboarding');
   assert.equal(u.onb, null);
   await pb('onb|alerts|1'); // กลับมาตอบแจ้งเตือน = เฉพาะเรื่องสำคัญ
   u = await users.load(U); assert.equal(u.alerts, 'important');
+  // คู่มือกลาง: ตั้งเจ้าของจากชื่อ LINE
+  const room = require('../lib/room');
+  await room.setup(async () => 'x');
+  assert.ok(await room.isOwner(u));
   // โหมดคู่มือ
   await msg('คู่มือ');
   await pb('onb|hb_time|other'); await msg('เข้า 8:30 เลิก 15:00');
@@ -40,5 +44,13 @@ const onb = require('../lib/onboarding');
   u = await users.load('Unew2'); assert.ok(u.welcomed); assert.equal(u.notes.length, 1);
   await m2('Unew2', 'ข้อความซ้ำ ทดสอบ', { webhookEventId: 'e1' }); await m2('Unew2', 'ข้อความซ้ำ ทดสอบ', { webhookEventId: 'e1' });
   u = await users.load('Unew2'); assert.equal(u.notes.length, 2);
+  // คนอื่น: อ่านคู่มือกลางได้ แต่แก้ไม่ได้ และไม่เห็นค่าใช้จ่าย
+  const own = await users.load(U); own.handbook.hb_fee = 'ลับ'; await users.save(own);
+  const o1 = await users.load('Unew2');
+  assert.ok(!(await room.isOwner(o1)));
+  const hb = await room.handbookFor(o1); assert.equal(hb.hb_time, 'เข้า 8:30 เลิก 15:00'); assert.ok(!hb.hb_fee);
+  assert.equal((await room.handbookFor(own)).hb_fee, 'ลับ');
+  await m2('Unew2', 'คู่มือ'); await handleEvent({ type: 'postback', replyToken: 't', source: { userId: 'Unew2' }, postback: { data: 'onb|hb_time|other' } });
+  u = await users.load('Unew2'); assert.ok(!u.onb); assert.equal(Object.keys(u.handbook).length, 0);
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

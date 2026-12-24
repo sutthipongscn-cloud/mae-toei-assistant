@@ -5,6 +5,7 @@ const users = require('./lib/users');
 const onb = require('./lib/onboarding');
 const ai = require('./lib/ai');
 const page = require('./lib/pagewatch');
+const room = require('./lib/room');
 
 const DRY = process.env.DRY_RUN === '1';
 const config = { channelAccessToken: process.env.LINE_CHANNEL_ACCESS_TOKEN || 'x', channelSecret: process.env.LINE_CHANNEL_SECRET || 'x' };
@@ -28,7 +29,6 @@ function chunk(text, n = 4500) {
 const toMsgs = (s) => chunk(s).map((t) => ({ type: 'text', text: t }));
 const MAIN_QR = { items: [
   { type: 'action', action: { type: 'message', label: 'เรียนรู้ 🎀', text: 'เรียนรู้' } },
-  { type: 'action', action: { type: 'message', label: 'คู่มือห้อง 📖', text: 'คู่มือ' } },
   { type: 'action', action: { type: 'message', label: 'ข้อมูลที่จำไว้', text: 'ข้อมูลที่จำไว้' } },
   { type: 'action', action: { type: 'message', label: 'ช่วยอะไรได้บ้าง', text: 'ช่วย' } },
 ] };
@@ -54,11 +54,12 @@ const WELCOME = (name) => [
   },
   {
     type: 'text',
-    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็ก Facebook และ IG ช่วงเที่ยง มีโพสต์ใหม่หนูจะสรุปให้\n📖 จดคู่มือห้อง: คุณแม่เล่าเรื่องโรงเรียนให้หนูฟัง (เวลา ชุด ค่าใช้จ่าย ฯลฯ) หนูจะจดไว้ตอบให้ตลอด\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nขอทำความรู้จักคุณแม่กับน้องหน่อยนะคะ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
+    text: 'หนูช่วยอะไรได้บ้างน้า 🎀\n\n📌 จำให้: ส่งประกาศ ข้อความจากครู หรือรูปใบแจ้งมา หนูจะจดและสรุปให้\n💡 แนะนำให้: ควรทำอะไร ที่ไหน อย่างไร พร้อมแหล่งอ้างอิงที่ค้นจากออนไลน์\n🔔 เฝ้าเพจ Oneness ให้: เช็ก Facebook และ IG ช่วงเที่ยง มีโพสต์ใหม่หนูจะสรุปให้\n🏫 ตอบเรื่องห้อง K.1/1: เช่น เวลาเรียน ชุดแต่ละวัน ของที่ต้องเตรียม\n🧠 เรียนรู้คุณแม่: ยิ่งรู้จักกัน ยิ่งแนะนำได้ตรงใจค่ะ\n\nขอทำความรู้จักคุณแม่กับน้องหน่อยนะคะ ข้อไหนไม่อยากตอบกด "ข้าม" ได้เลยค่ะ 👇',
   },
 ];
-const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลของคุณแม่/ครอบครัว (ข้ามได้)\n• คู่มือ = ช่วยกันจดคู่มือห้อง (เวลา ชุด ค่าใช้จ่าย ฯลฯ)\n• ดูคู่มือ = ดูคู่มือที่จดไว้\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
+const HELP = 'ช่วยได้หลายอย่างเลยค่ะ 🎀\n• ส่งข้อความ/ประกาศ/รูปใบแจ้งมา หนูจะจดและแนะนำสิ่งที่ควรทำ\n• ถามอะไรก็ได้ เช่น "หาคอร์สว่ายน้ำเด็กแถวกำแพงเพชร" หนูจะค้นพร้อมอ้างอิง 3-5 แหล่ง\n\nคำสั่งลัด:\n• เรียนรู้ = ให้หนูถามข้อมูลของคุณแม่/ครอบครัว (ข้ามได้)\n• ข้อมูลที่จำไว้ = ดูสิ่งที่หนูจำ\n• ตรวจเพจ = เช็กเพจโรงเรียนตอนนี้\n• เปิดแจ้งเตือน / ปิดแจ้งเตือน\n• ลืมทั้งหมด = ล้างความจำของหนู';
 
+const ROOM_READY = { type: 'text', text: 'เรื่องของห้อง K.1/1 มีคนจดไว้ให้แล้วค่ะ 🏫 ไม่ต้องกรอกเอง ถามหนูได้เลย เช่น "พรุ่งนี้ใส่ชุดอะไร"\n\nถ้าอยากให้หนูรู้จักน้อง พิมพ์ "เรียนรู้" ได้เลยนะคะ 🎀', quickReply: MAIN_QR };
 // ---------- event handling ----------
 // ข้อความต้อนรับ + เริ่มถามข้อแรกเลย (เรียกว่าอะไร -> ชื่อน้อง -> ...)
 async function welcome(u, replyToken) {
@@ -122,6 +123,10 @@ async function handleEvent(ev) {
   }
 
   if (ev.type === 'postback' && ev.postback.data.startsWith('onb|')) {
+    if (ev.postback.data.startsWith('onb|hb_') && !(await room.isOwner(u))) {
+      u.onb = null; await users.save(u);
+      return send(userId, ev.replyToken, [ROOM_READY]);
+    }
     const msgs = onb.handlePostback(u, ev.postback.data);
     await users.save(u);
     return send(userId, ev.replyToken, msgs);
@@ -156,6 +161,9 @@ async function handleEvent(ev) {
 
   const text = m.text.trim();
 
+  // คนอื่นที่ค้างอยู่ในโหมดคู่มือ: ออกจากโหมด
+  if (u.onb && u.onb.set === 'handbook' && !(await room.isOwner(u))) u.onb = null;
+
   // กำลังรอคำตอบแบบพิมพ์เอง
   if (u.onb && u.onb.awaitingText && !['เรียนรู้', 'คู่มือ', 'ช่วย'].includes(text)) {
     const msgs = onb.handleFreeText(u, text);
@@ -168,6 +176,7 @@ async function handleEvent(ev) {
     await users.save(u);
     return send(userId, ev.replyToken, msgs);
   }
+  if ((text === 'คู่มือ' || text === 'ดูคู่มือ') && !(await room.isOwner(u))) return send(userId, ev.replyToken, [ROOM_READY]);
   if (text === 'คู่มือ') {
     const has = u.handbook && Object.keys(u.handbook).length;
     const msgs = has || (u.onb && u.onb.set === 'handbook') ? [onb.resume(u, 'handbook')] : [onb.startMessage(u, 'handbook')];
@@ -344,5 +353,5 @@ module.exports = { handleEvent, app, runPageCheck, ingestPosts };
 if (require.main === module) {
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log('listening on', port));
-  db.init().catch((e) => console.error('[db] init failed', e.message));
+  db.init().then(() => room.setup(displayName)).catch((e) => console.error('[init] failed', e.message));
 }
