@@ -42,8 +42,11 @@ async function send(userId, replyToken, msgs) {
   if (replyToken) {
     try { await client.replyMessage({ replyToken, messages: msgs }); return; } catch (e) { console.warn('[reply failed -> push]', e.message, String(e.body || '').slice(0, 300)); }
   }
-  if (msgs.some((m) => m.type === 'flex')) msgs = msgs.map((m) => (m.type === 'flex' ? cards.plain(m) : m));
-  await client.pushMessage({ to: userId, messages: msgs });
+  if (replyToken && msgs.some((m) => m.type === 'flex')) msgs = msgs.map((m) => (m.type === 'flex' ? cards.plain(m) : m));
+  try { await client.pushMessage({ to: userId, messages: msgs }); } catch (e) {
+    console.warn('[push failed]', e.message, String(e.body || '').slice(0, 300));
+    throw e;
+  }
 }
 async function displayName(userId) {
   if (DRY) return 'แม่เตย';
@@ -271,6 +274,12 @@ const addNote = (id, text) => users.lock(id, async () => {
   await users.save(f);
 });
 
+const addEntries = (id, items) => users.lock(id, async () => {
+  const f = await users.load(id);
+  f.notes = [...f.notes, ...items].slice(-100);
+  await users.save(f);
+});
+
 // ---------- page watcher ----------
 async function runPageCheck({ notify = true, reuse = null } = {}) {
   const r = reuse || (await page.check());
@@ -336,16 +345,15 @@ async function ingestPosts({ posts = [], baseline = false, notify = true } = {})
   if (baseline || firstRun) { result.baseline = true; return result; } // รอบแรก: จำไว้เฉยๆ ไม่แจ้ง
   if (!notify) return result;
 
-  const lines = fresh.map((p) => `[${p.source === 'instagram' ? 'Instagram' : 'Facebook'}]${p.date ? ' ' + p.date : ''}${p.url ? ' ' + p.url : ''}\n${p.text}`);
-  const links = [...new Set(fresh.map((p) => p.url || SOURCE_URL[p.source]))].slice(0, 3);
+  for (const p of fresh) if (!p.url) p.url = SOURCE_URL[p.source];
   const all = (await users.all()).filter((x) => x.alerts !== 'off');
   for (const x of all) {
     try {
-      const s = await ai.summarizePagePosts(x, lines);
-      if (!s) continue;
-      await addNote(x.id, 'โพสต์โรงเรียน Oneness: ' + s.text.slice(0, 600));
-      const msgs = [{ type: 'text', text: `📣 โรงเรียน Oneness มีอัพเดตใหม่ค่ะ\n\n${s.text}\n\n🔗 ${links.join('\n🔗 ')}\nอยากให้หนูช่วยวางแผนต่อไหมคะ? พิมพ์ถามได้เลย 🌼` }];
-      if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await client.pushMessage({ to: x.id, messages: msgs });
+      const items = await ai.summarizePosts(x, fresh);
+      if (!items.length) continue;
+      await addEntries(x.id, items);
+      const msgs = withMainQR(cards.postsCard(items));
+      if (DRY) console.log('[DRY push]', x.id, JSON.stringify(msgs)); else await send(x.id, null, msgs);
       result.notified++;
     } catch (e) { console.error('[ingest notify]', x.id, e.message); }
   }
@@ -368,15 +376,17 @@ const j=await r.json(); o.textContent=JSON.stringify(j); document.title='ingest:
 });
 
 // ส่งข้อความที่เตรียมไว้ให้คนเดียว (หาจากชื่อ LINE ต้องเจอคนเดียวเท่านั้น) กันส่งซ้ำด้วย id
-async function sendDirect({ to, text, title, lines, id }) {
-  if (!to || !text || !id) throw new Error('direct needs to, text, id');
+async function sendDirect({ to, text, title, lines, id, posts, heading }) {
+  const items = (Array.isArray(posts) ? posts : []).map(ai.makeEntry).filter(Boolean);
+  if (!to || !id || (!text && !items.length)) throw new Error('direct needs to, id, text or posts');
   if (await db.get('direct:' + id)) return { ok: true, sent: 0, duplicate: true };
   const hits = [];
   for (const u of await users.all()) if ((await displayName(u.id)).toLowerCase().includes(String(to).toLowerCase())) hits.push(u.id);
   if (hits.length !== 1) return { ok: false, sent: 0, matches: hits.length };
   await db.set('direct:' + id, { at: new Date().toISOString() });
-  try { await send(hits[0], null, [{ type: 'text', text: String(text).slice(0, 4900) }]); } catch (e) { await db.set('direct:' + id, null); throw e; }
-  if (title) await users.lock(hits[0], async () => { const f = await users.load(hits[0]); f.notes = [...f.notes, ai.makeEntry({ title, lines })].filter(Boolean).slice(-100); await users.save(f); });
+  try { await send(hits[0], null, items.length ? withMainQR(cards.postsCard(items, heading)) : [{ type: 'text', text: String(text).slice(0, 4900) }]); } catch (e) { await db.set('direct:' + id, null); throw e; }
+  if (items.length) await addEntries(hits[0], items);
+  else if (title) await users.lock(hits[0], async () => { const f = await users.load(hits[0]); f.notes = [...f.notes, ai.makeEntry({ title, lines })].filter(Boolean).slice(-100); await users.save(f); });
   return { ok: true, sent: 1 };
 }
 
@@ -410,7 +420,7 @@ if (require.main === module) {
   });
   // ให้ LINE ตรวจรูปแบบการ์ดด้วยข้อมูลสมมติ (ไม่ส่งหาใคร)
   const demo = { profile: Object.fromEntries(onb.QUESTIONS.map((q) => [q.id, q.choices[2] || 'ทดสอบ'])), facts: [ai.makeEntry({ title: 'ตาราง', lines: ['จันทร์: ชุดนักเรียน'] })], notes: [{ t: '2026-01-01', text: 'ทดสอบ: ก | ข' }] };
-  client.validateReply({ messages: [...withMainQR(cards.memoryCards(demo)), ...cards.handbookCard({ hb_time: 'ทดสอบ' }), onb.startMessage({ profile: {} })] })
+  client.validateReply({ messages: [...withMainQR(cards.memoryCards(demo)), ...cards.handbookCard({ hb_time: 'ทดสอบ' }), onb.startMessage({ profile: {} }), ...cards.postsCard([1, 2, 3, 4, 5].map((k) => ai.makeEntry({ title: 'ทดสอบ', lines: ['ก'], url: `https://www.instagram.com/${k % 2 ? 'p' : 'reel'}/x/` })))] })
     .then(() => console.log('[cards] LINE accepted')).catch((e) => console.error('[cards] LINE rejected', e.message, String(e.body || '').slice(0, 500)));
   db.init().then(() => room.setup(displayName)).then(() => migrate.run(displayName)).catch((e) => console.error('[init] failed', e.message));
 }
