@@ -24,7 +24,7 @@ const onb = require('../lib/onboarding');
   u = await users.load(U); assert.equal(u.alerts, 'important');
   // คู่มือกลาง: ตั้งเจ้าของจากชื่อ LINE
   const room = require('../lib/room');
-  await room.setup(async () => 'x');
+  await room.setup(async (id) => (id === U ? 'Nat' : 'x'));
   assert.ok(await room.isOwner(u));
   // โหมดคู่มือ
   await msg('คู่มือ');
@@ -81,5 +81,12 @@ const onb = require('../lib/onboarding');
   u.profile = {}; u.onb = { set: 'profile', idx: 0, awaitingText: true, t: Date.now() - 3600e3 }; await users.save(u);
   ai.chat = async (x) => { assert.equal(x.onb, null); return 'ok'; };
   await m2(Q, 'พรุ่งนี้หยุดไหม'); u = await users.load(Q); assert.deepEqual(u.profile, {});
+  // ย้ายผู้ดูแล: คำตอบเดิมตามไป เจ้าของเดิมแก้ไม่ได้ ลืมทั้งหมดไม่ล้างคู่มือ
+  await db.set(room.KEY, { ownerId: U }); await users.save({ ...(await users.load('Uadm')), handbook: { hb_time: 'ทดสอบ', hb_food: 'ทดสอบ' } });
+  await room.setup(async (id) => (id === 'Uadm' ? 'Nat' : '...Toeii...'));
+  let ad = await users.load('Uadm'); assert.ok(await room.isOwner(ad)); assert.equal(ad.handbook.hb_time, 'เข้า 8:30 เลิก 15:00'); assert.ok(!ad.handbook.hb_food);
+  const ex = await users.load(U); assert.ok(!(await room.isOwner(ex))); assert.ok(!(await room.handbookFor(ex)).hb_fee);
+  ad.welcomed = true; await users.save(ad); await m2('Uadm', 'ลืมทั้งหมด'); ad = await users.load('Uadm'); assert.ok(ad.handbook.hb_time);
+  await m2('Uadm', 'คู่มือ'); ad = await users.load('Uadm'); assert.equal(onb.current(ad).id, 'hb_uniform');
   console.log('ALL OK');
 })().catch((e) => { console.error(e); process.exit(1); });

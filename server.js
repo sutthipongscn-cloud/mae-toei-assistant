@@ -232,7 +232,8 @@ async function handleUser(ev, userId, redelivery) {
     return send(userId, ev.replyToken, [{ type: 'text', text: u.alerts === 'off' ? 'ปิดแจ้งเตือนเพจให้แล้วค่ะ 🔕' : 'เปิดแจ้งเตือนเพจให้แล้วค่ะ 🔔' }]);
   }
   if (text === 'ลืมทั้งหมด') {
-    const fresh = { ...u, profile: {}, handbook: {}, facts: [], notes: [], history: [], onb: null };
+    const keep = await room.isOwner(u); // คู่มือเป็นของทั้งห้อง ไม่ล้างไปด้วย
+    const fresh = { ...u, profile: {}, handbook: keep ? u.handbook : {}, facts: [], notes: [], history: [], onb: null };
     await users.save(fresh);
     return send(userId, ev.replyToken, [{ type: 'text', text: 'ล้างความจำเรียบร้อยค่ะ 🧹 เริ่มรู้จักกันใหม่ได้เลยนะคะ พิมพ์ "เรียนรู้" ค่ะ' }]);
   }
