@@ -325,14 +325,14 @@ const normText = (t) => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/
 const postKey = (t) => { const n = normText(String(t || '').slice(0, 3000)).replace(/[^\p{L}\p{M}\p{N}]+/gu, ''); return n.slice(0, 60) + '|' + (String(t || '').replace(/https?:\/\/\S+/g, '').match(/\d+/g) || []).join(','); };
 const postHash = (p) => crypto.createHash('sha1').update(postKey(p.text)).digest('hex').slice(0, 16);
 
-async function ingestPosts({ posts = [], baseline = false, notify = true } = {}) {
+async function ingestPosts({ posts = [], baseline = false, notify = true, force = false } = {}) {
   const clean = posts
     .filter((p) => p && typeof p.text === 'string' && normText(p.text).length >= 15)
     .slice(0, 40)
     .map((p) => ({ source: p.source === 'instagram' ? 'instagram' : 'facebook', url: String(p.url || '').slice(0, 500), date: String(p.date || '').slice(0, 60), text: p.text.slice(0, 3000), h: postHash(p) }));
   const state = (await db.get('ingest:seen')) || { seen: {} };
   const firstRun = Object.keys(state.seen).length === 0;
-  const fresh = clean.filter((p) => !state.seen[p.h]);
+  const fresh = force ? clean : clean.filter((p) => !state.seen[p.h]); // force: แจ้งซ้ำโพสต์ที่เคยรับแล้ว (เช่น รอบก่อนแจ้งไม่สำเร็จ)
   const now = new Date().toISOString();
   for (const p of fresh) state.seen[p.h] = now;
   // เก็บล่าสุด 500 รายการ
@@ -342,7 +342,7 @@ async function ingestPosts({ posts = [], baseline = false, notify = true } = {})
   await db.set('ingest:seen', state);
   const result = { ok: true, received: clean.length, new: fresh.length, baseline: false, notified: 0 };
   if (!fresh.length) return result;
-  if (baseline || firstRun) { result.baseline = true; return result; } // รอบแรก: จำไว้เฉยๆ ไม่แจ้ง
+  if (baseline || (firstRun && !force)) { result.baseline = true; return result; } // รอบแรก: จำไว้เฉยๆ ไม่แจ้ง
   if (!notify) return result;
 
   for (const p of fresh) if (!p.url) p.url = SOURCE_URL[p.source];
@@ -369,7 +369,7 @@ app.get('/ingest', (req, res) => {
 let h=location.hash.slice(1); history.replaceState(null,'',location.pathname);
 h=h.replace(/-/g,'+').replace(/_/g,'/'); while(h.length%4)h+='=';
 const d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(h),c=>c.charCodeAt(0))));
-const r=await fetch('/ingest/posts',{method:'POST',headers:{'content-type':'application/json','x-ingest-key':d.key},body:JSON.stringify({posts:d.posts,baseline:!!d.baseline,direct:d.direct})});
+const r=await fetch('/ingest/posts',{method:'POST',headers:{'content-type':'application/json','x-ingest-key':d.key},body:JSON.stringify({posts:d.posts,baseline:!!d.baseline,force:!!d.force,direct:d.direct})});
 const j=await r.json(); o.textContent=JSON.stringify(j); document.title='ingest: '+(d.direct?'direct '+JSON.stringify(j):j.ok?'ok new='+j.new+' notified='+j.notified+(j.baseline?' baseline':''):'error '+r.status);
 }catch(e){o.textContent='error '+e.message;document.title='ingest: error '+e.message}})();
 </script>`);
@@ -397,7 +397,7 @@ app.post('/ingest/posts', express.json({ limit: '300kb' }), async (req, res) => 
   try {
     const b = req.body || {};
     if (b.direct) return res.json(await sendDirect(b.direct));
-    res.json(await ingestPosts({ posts: Array.isArray(b.posts) ? b.posts : [], baseline: !!b.baseline, notify: b.notify !== false }));
+    res.json(await ingestPosts({ posts: Array.isArray(b.posts) ? b.posts : [], baseline: !!b.baseline, notify: b.notify !== false, force: !!b.force }));
   } catch (e) { console.error('[ingest]', e); res.status(500).json({ ok: false, error: e.message }); }
 });
 
